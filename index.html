@@ -229,6 +229,18 @@ async function api(path, opts = {}) {
   return txt ? JSON.parse(txt) : null;
 }
 
+// 17B-AUDIT-HOOKS: лог действий в audit_log через RPC log_audit.
+async function _logAudit(action, entity, entityId, details) {
+  try {
+    await api('/rest/v1/rpc/log_audit', { method: 'POST', body: {
+      p_actor: (S.user && S.user.email) || 'unknown',
+      p_action: action, p_entity: entity,
+      p_entity_id: entityId != null ? entityId : null,
+      p_details: details || {}
+    }});
+  } catch (e) { console.warn('log_audit fail', action, e); }
+}
+
 // ================= AUTH =================
 async function login(email, password) {
   const res = await fetch(CFG.url + '/auth/v1/token?grant_type=password', {
@@ -1275,6 +1287,7 @@ async function submitFact(tid) {
     });
     toast('📤 Отправлено родителю: ' + res.items_saved + ' позиций');
     const t = tripById(tid); if (t) t.status = 'awaiting_review';
+        _logAudit('trip_approve', 'trip', tid, {});   // 17B-AUDIT-HOOKS
     await loadAll();
     closeModal();
     renderPlan();
@@ -1341,6 +1354,7 @@ async function approveToStock(tid) {
       }
     }
     toast('✅ Принято: ' + res.purchases_created + ' покупок, WMS обновлён, цены в базе обновлены');
+        _logAudit('approve_to_stock', 'trip', tid, {});   // 17B-AUDIT-HOOKS
     await loadAll();
     closeModal();
     renderPlan();
@@ -1358,6 +1372,7 @@ async function rejectReview(tid) {
     });
     toast('↩ Возвращено сыну');
     const t = tripById(tid); if (t) t.status = 'approved';
+        _logAudit('reject_review', 'trip', tid, {});   // 17B-AUDIT-HOOKS
     await loadAll();
     closeModal();
     renderPlan();
@@ -1619,6 +1634,7 @@ async function returnToDraft(tid) {
       body: { status: 'draft', approved_at: null, approved_by: null }
     });
     toast('↩ План возвращён в черновики');
+        _logAudit('return_to_draft', 'trip', tid, {});   // 17B-AUDIT-HOOKS
     await loadAll();
     closeModal();
     renderPlan();
