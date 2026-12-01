@@ -2137,7 +2137,10 @@ function editProduct(pid) {
     </div>
 
     <div style="margin-top:14px;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
-      <button class="btn red" id="ep-delete">🗑 Удалить</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn red" id="ep-delete">🗑 Удалить</button>
+        <button class="btn" id="ep-merge" title="Слить этот продукт в другой: связи и склад перейдут туда, эта карточка исчезнет">🔀 Объединить</button>
+      </div>
       <div style="display:flex;gap:8px">
         <button class="btn" onclick="closeModal()">Отмена</button>
         <button class="btn primary" id="ep-apply">💾 Сохранить</button>
@@ -2197,6 +2200,97 @@ function editProduct(pid) {
         (tiCount > 0 ? '<div class="muted">В ' + tiCount + ' позициях походов и покупках тоже обновится</div>' : '');
     }
   }
+
+  // 17B-MERGE-UI: слияние продукта в другой (RPC merge_products)
+  box.querySelector('#ep-merge').addEventListener('click', async () => {
+    // выберем цель: список продуктов, кроме текущего
+    const cands = S.products.filter(x => x.id !== pid && !x.is_deleted);
+    if (!cands.length) { toast('Нет других продуктов для слияния'); return; }
+    // сортировка по категории, затем имя
+    cands.sort((a,b) => (a.category||'').localeCompare(b.category||'', 'ru') || (a.name||'').localeCompare(b.name||'', 'ru'));
+    // 17B-MERGE-AUTOCOMPLETE-V2: поле поиска + фильтрованный список ниже.
+    // Ищем по name + brand + category. Клик по элементу фиксирует цель.
+    modal('<h3 style="margin-top:0">🔀 Объединить «' + esc(p.name) + '» в другой продукт</h3>' +
+      '<p class="muted" style="font-size:12px;margin:0 0 10px">Текущий продукт будет УДАЛЁН, все связи (позиции в походах, покупки, история склада) перейдут в выбранный. Складские остатки склеятся.</p>' +
+      '<label>Поиск продукта (начни печатать название, бренд или категорию)</label>' +
+      '<input type="text" id="mu-search" placeholder="например, Сыр" autocomplete="off" style="width:100%">' +
+      '<input type="hidden" id="mu-target-id" value="">' +
+      '<div id="mu-selected" class="muted" style="margin-top:6px;font-size:12px;min-height:16px"></div>' +
+      '<div id="mu-results" style="max-height:220px;overflow-y:auto;margin-top:6px;border:1px solid var(--line);border-radius:4px"></div>' +
+      '<div style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">' +
+      '<button class="btn" id="mu-cancel">Отмена</button>' +
+      '<button class="btn red" id="mu-go" disabled>Слить и удалить текущий</button>' +
+      '</div>');
+
+    // фильтрация + выбор
+    const _muSearch = document.getElementById('mu-search');
+    const _muResults = document.getElementById('mu-results');
+    const _muTargetId = document.getElementById('mu-target-id');
+    const _muSelected = document.getElementById('mu-selected');
+    const _muGo = document.getElementById('mu-go');
+    function _renderMuResults(q) {
+      const qq = (q || '').trim().toLowerCase();
+      let list = cands;
+      if (qq) {
+        list = cands.filter(x =>
+          (x.name||'').toLowerCase().includes(qq) ||
+          (x.brand||'').toLowerCase().includes(qq) ||
+          (x.category||'').toLowerCase().includes(qq)
+        );
+      }
+      list = list.slice(0, 30);
+      if (!list.length) { _muResults.innerHTML = '<div class="muted" style="padding:8px;font-size:12px">Ничего не найдено</div>'; return; }
+      _muResults.innerHTML = list.map(x => {
+        const sel = (+_muTargetId.value === x.id) ? 'background:rgba(88,166,255,0.18)' : '';
+        return '<div class="mu-item" data-mid="' + x.id + '" style="padding:6px 8px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--line);' + sel + '">' +
+          '<b>' + esc(x.name) + '</b>' +
+          (x.brand ? ' <span class="muted" style="font-size:11px">' + esc(x.brand) + '</span>' : '') +
+          ' <span class="muted" style="font-size:11px">· ' + esc(x.category||'?') + ' · ' + esc(x.unit||'') + ' · id=' + x.id + '</span></div>';
+      }).join('');
+      _muResults.querySelectorAll('.mu-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const id = +el.dataset.mid;
+          const tgt = S.products.find(x => x.id === id);
+          if (!tgt) return;
+          _muTargetId.value = id;
+          _muSelected.innerHTML = 'Выбрано: <b>' + esc(tgt.name) + '</b> (' + esc(tgt.category||'?') + ', id=' + id + ')';
+          _muGo.disabled = false;
+          _renderMuResults(_muSearch.value);
+        });
+      });
+    }
+    _muSearch.addEventListener('input', () => {
+      _muTargetId.value = '';
+      _muSelected.textContent = '';
+      _muGo.disabled = true;
+      _renderMuResults(_muSearch.value);
+    });
+    _renderMuResults('');
+    document.getElementById('mu-cancel').addEventListener('click', () => { closeModal(); editProduct(pid); });
+    document.getElementById('mu-go').addEventListener('click', async () => {
+      const dst = +document.getElementById('mu-target-id').value;
+      if (!dst) return;
+      const dstP = S.products.find(x => x.id === dst);
+      if (!dstP) return;
+      if (!confirm('Точно: «' + p.name + '» -> «' + dstP.name + '»?\n\nТекущий будет УДАЛЁН. Действие необратимо.')) return;
+      try {
+        const r = await api('/rest/v1/rpc/merge_products', {
+          method: 'POST',
+          body: { p_src_id: pid, p_dst_id: dst, p_author: (S.user && S.user.email) || 'admin' }
+        });
+        const info = Array.isArray(r) ? r[0] : r;
+        toast('OK: слито. trip_items=' + (info?.trip_items_moved ?? '?') +
+              ', purchases=' + (info?.purchases_moved ?? '?') +
+              ', wms_hist=' + (info?.wms_history_moved ?? '?') +
+              ', wms_after=' + (info?.wms_after_dst ?? '?'));
+        await loadAll();
+        closeModal();
+        renderCatalog();
+      } catch (e) {
+        toast('Ошибка merge: ' + e.message, 6000);
+      }
+    });
+  });
 
   box.querySelector('#ep-apply').addEventListener('click', async () => {
     const newName = nameInput.value.trim();
