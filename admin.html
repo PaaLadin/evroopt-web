@@ -696,7 +696,33 @@ async function loadAuditTab() {
       const blob = new Blob([csv], { type: 'text/csv' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'purchases_' + new Date().toISOString().slice(0,10) + '.csv'; a.click();
     });
+    // 17B-AUDIT-UI: история действий (audit_log)
+    await _renderAuditHistory(root);
   } catch (e) { root.textContent = 'Ошибка: ' + e.message; }
+}
+async function _renderAuditHistory(root) {
+  try {
+    const logs = await api('/rest/v1/audit_log?select=id,actor,action,entity,entity_id,details,created_at&order=created_at.desc&limit=100');
+    let h = '<div class="card" style="margin-top:14px"><h3 style="font-size:14px;margin:0 0 8px">📜 История действий <span class="muted" style="font-weight:400;font-size:11px">(последние 100)</span></h3>';
+    if (!Array.isArray(logs) || !logs.length) {
+      h += '<div class="empty" style="font-size:12px">Записей нет. Они появятся при approve/reject/return-to-draft.</div></div>';
+      root.insertAdjacentHTML('beforeend', h);
+      return;
+    }
+    h += '<div style="overflow-x:auto"><table><thead><tr><th style="width:130px">Когда</th><th>Кто</th><th>Действие</th><th>Объект</th><th>ID</th></tr></thead><tbody>';
+    for (const L of logs) {
+      const dt = (L.created_at || '').slice(0, 16).replace('T', ' ');
+      h += '<tr><td style="font-size:11px;font-family:monospace">' + esc(dt) + '</td>';
+      h += '<td style="font-size:11px">' + esc(L.actor || '—') + '</td>';
+      h += '<td><b style="font-size:12px">' + esc(L.action || '') + '</b></td>';
+      h += '<td style="font-size:11px">' + esc(L.entity || '') + '</td>';
+      h += '<td class="num">' + (L.entity_id ?? '—') + '</td></tr>';
+    }
+    h += '</tbody></table></div></div>';
+    root.insertAdjacentHTML('beforeend', h);
+  } catch (e) {
+    root.insertAdjacentHTML('beforeend', '<div class="card" style="margin-top:14px;color:var(--red)">История: ' + esc(e.message) + '</div>');
+  }
 }
 // 17B-SETTINGS
 async function loadSettingsTab() {
