@@ -560,7 +560,8 @@ async function openTrip(tid) {
       if (it.override_buy_qty === 0 || it.override_buy_qty === '0') continue;
       const ov = it.override_buy_qty;
       const buy = (ov !== null && ov !== undefined) ? +ov : (+it.target_qty || 0);
-      factSum += buy * (+it.plan_price_per_unit || 0);
+      const _pr = S.products.find(p => p.id === it.product_id);
+      factSum += buy * _effPrice(it, _pr);   // 17B-PRICE-FALLBACK
       factCount++;
     }
   }
@@ -589,7 +590,7 @@ async function openTrip(tid) {
     const buyCalc = (+it.target_qty || 0);   // 17B-COLUMNS-FIX: «Купить» по умолчанию = весь план (раньше: план - склад)
     const buy = (ov !== null && ov !== undefined) ? +ov : buyCalc;
     const isOverride = (ov !== null && ov !== undefined);
-    const planAdj = buy * (+it.plan_price_per_unit || 0);
+    const planAdj = buy * _effPrice(it, p);   // 17B-PRICE-FALLBACK
     const bought = (it.bought_qty > 0);
     const done = '';  // п.3: не зачёркиваем купленное
     const hiddenRow = it.hidden ? ' style="opacity:0.35"' : '';
@@ -650,7 +651,7 @@ async function openTrip(tid) {
     const have = S.wms[it.product_id] || 0;
     const ov = it.override_buy_qty;
     const buy = (ov !== null && ov !== undefined) ? +ov : (+it.target_qty || 0);   // 17B-COLUMNS-FIX
-    const planAdj = buy * (+it.plan_price_per_unit || 0);
+    const planAdj = buy * _effPrice(it, p);   // 17B-PRICE-FALLBACK
     const bought = (it.bought_qty > 0);
     const done = '';  // п.3: не зачёркиваем купленное
 
@@ -743,6 +744,15 @@ async function openTrip(tid) {
 
 // 17B-P2-LIVE-RECALC: единый пересчёт строки + итога без перерендера модалки.
 // Вызывается из buy-qty / bought-qty / bought-price / bought-toggle.
+// 17B-PRICE-FALLBACK: если в плане ИИ цена 0/null, берём актуальную из products.last_price_per_unit.
+// Причина: ИИ иногда не даёт цену (новая позиция или забыл). В базе цена есть — из прошлых покупок.
+function _effPrice(it, prod) {
+  const pp = +it.plan_price_per_unit || 0;
+  if (pp > 0) return pp;
+  const lp = prod ? +prod.last_price_per_unit || 0 : 0;
+  return lp;
+}
+
 function _recalcTripUI(tid) {
   const items = itemsByTrip(tid);
   const t = tripById(tid);
@@ -781,7 +791,8 @@ function _recalcTripUI(tid) {
     const have = S.wms[it.product_id] || 0;
     const ov = it.override_buy_qty;
     const buy = (ov !== null && ov !== undefined) ? +ov : (+it.target_qty || 0);   // 17B-COLUMNS-FIX
-    const planAdj = buy * (+it.plan_price_per_unit || 0);
+    const _pr = S.products.find(p => p.id === it.product_id);
+    const planAdj = buy * _effPrice(it, _pr);   // 17B-PRICE-FALLBACK
     const nums = tr.querySelectorAll('td.num');
     if (nums[2]) nums[2].textContent = fmt(planAdj, 2);
   });
@@ -793,7 +804,8 @@ function _recalcTripUI(tid) {
     const have = S.wms[it.product_id] || 0;
     const ov = it.override_buy_qty;
     const buy = (ov !== null && ov !== undefined) ? +ov : (+it.target_qty || 0);   // 17B-COLUMNS-FIX
-    const planAdj = buy * (+it.plan_price_per_unit || 0);
+    const _pr = S.products.find(p => p.id === it.product_id);
+    const planAdj = buy * _effPrice(it, _pr);   // 17B-PRICE-FALLBACK
     const meta = card.querySelector('.f-meta');
     if (meta && !(meta.textContent || '').includes('Факт:')) {
       const _pq = (+it.target_qty || 0);
