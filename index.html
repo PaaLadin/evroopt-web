@@ -560,9 +560,9 @@ async function openTrip(tid) {
   const _isRD = (t.status === 'awaiting_review' || t.status === 'done');
   let planBase = 0, includedCount = 0, factSum = 0, factCount = 0;
   for (const it of items) {
+    planBase += +it.plan_price_total || 0;   // 17B-PF6: по ВСЕМ (включая hidden)
     if (it.hidden) continue;
     includedCount++;
-    planBase += +it.plan_price_total || 0;
     if (_isRD) {
       if (it.bought_qty && +it.bought_qty > 0 && it.bought_price != null && it.bought_price !== '') {
         factSum += +it.bought_price || 0;
@@ -771,9 +771,9 @@ function _recalcTripUI(tid) {
   const _isRD = t && (t.status === 'awaiting_review' || t.status === 'done');
   let planBase = 0, includedCount = 0, factSum = 0, factCount = 0;
   for (const it of items) {
+    planBase += +it.plan_price_total || 0;   // 17B-RECALC-FIXED: план по ВСЕМ, включая hidden
     if (it.hidden) continue;
     includedCount++;
-    planBase += +it.plan_price_total || 0;
     if (_isRD) {
       if (it.bought_qty && +it.bought_qty > 0 && it.bought_price != null && it.bought_price !== '') {
         factSum += +it.bought_price || 0;
@@ -783,7 +783,8 @@ function _recalcTripUI(tid) {
       if (it.override_buy_qty === 0 || it.override_buy_qty === '0') continue;
       const ov = it.override_buy_qty;
       const buy = (ov !== null && ov !== undefined) ? +ov : (+it.target_qty || 0);
-      factSum += buy * (+it.plan_price_per_unit || 0);
+      const _pr = S.products.find(p => p.id === it.product_id);
+      factSum += buy * _effPrice(it, _pr);   // 17B-RECALC-FIXED: price-fallback
       factCount++;
     }
   }
@@ -873,24 +874,7 @@ function bindTripModal(tid) {
           });
           it.hidden = newHidden;
           tr.style.opacity = newHidden ? '0.35' : '1';
-          // Пересчёт итогов: сумма всех не-hidden позиций
-          const items2 = itemsByTrip(tid);
-          let t2 = 0, c2 = 0;
-          for (const it2 of items2) {
-            if (it2.hidden) continue;
-            const have2 = S.wms[it2.product_id] || 0;
-            const ov2 = it2.override_buy_qty;
-            const buy2 = (ov2 !== null && ov2 !== undefined) ? +ov2 : (+it2.target_qty || 0);   // 17B-COLUMNS-FIX
-            t2 += buy2 * (+it2.plan_price_per_unit || 0);
-            c2++;
-          }
-          const totEl = document.getElementById('trip-totals');
-          if (totEl) {
-            let txt = 'План: <b>' + fmt(t2) + ' BYN</b>';
-            totEl.innerHTML = txt;
-            totEl.dataset.plan = t2.toFixed(2);
-            totEl.dataset.count = c2;
-          }
+          _recalcTripUI(tid);   // 17B-PF5: единый пересчёт (план фикс + факт)
           toast(newHidden ? 'Скрыто от сына' : 'Показано');
         } catch (e) {
           inp.checked = !inp.checked;
