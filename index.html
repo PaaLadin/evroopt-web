@@ -3860,6 +3860,64 @@ function bindLogin() {
   });
 }
 
+// 17B-REALTIME-POLL: MVP real-time через polling. Каждые 15 сек тянем
+// список trips (id,status) и сравниваем с текущим. Если статус поменялся —
+// loadAll() + toast. Без supabase-js (raw REST). Стоп в logout().
+let _rtTimer = null;
+let _rtSnapshot = {};
+function _rtHash(trips) {
+  const h = {};
+  for (const t of (trips || [])) h[t.id] = t.status + '|' + (t.approved_at || '') + '|' + (t.done_at || '');
+  return h;
+}
+async function _rtPoll() {
+  if (!S.token) return;
+  try {
+    const trips = await api('/rest/v1/trips?select=id,status,approved_at,done_at&order=id');
+    const h = _rtHash(trips);
+    // сравниваем снимки
+    const changed = [];
+    for (const id in h) { if (_rtSnapshot[id] !== h[id]) changed.push(+id); }
+    for (const id in _rtSnapshot) { if (!(id in h)) changed.push(+id); }
+    _rtSnapshot = h;
+    if (changed.length && Object.keys(_rtSnapshot).length > 1) {
+      // не toast для первого запуска (когда snapshot ещё пуст)
+      await loadAll();
+      // найдём статус первого изменённого
+      const _t = (S.trips || []).find(x => x.id === changed[0]);
+      if (_t) toast('🔄 Изменения: поход #' + _t.id + ' — ' + (_t.status || '?'), 4000);
+      // перерисовать текущую вкладку
+      if (S.role === 'buyer') renderFact(); else renderPlan();
+    }
+  } catch (e) { console.warn('rt poll', e); }
+}
+function _rtStart() {
+  if (_rtTimer) clearInterval(_rtTimer);
+  // initial snapshot без toast
+  (async () => {
+    try {
+      const trips = await api('/rest/v1/trips?select=id,status,approved_at,done_at&order=id');
+      _rtSnapshot = _rtHash(trips);
+    } catch (e) { _rtSnapshot = {}; }
+  })();
+  _rtTimer = setInterval(_rtPoll, 15000);
+}
+function _rtStop() {
+  if (_rtTimer) { clearInterval(_rtTimer); _rtTimer = null; }
+  _rtSnapshot = {};
+}
+
+
+// 17B-REALTIME-POLL: стоп при unload
+window.addEventListener('beforeunload', _rtStop);
+// Обёртка над logout (если определена)
+setTimeout(() => {
+  if (typeof window.logout === 'function' && !window._logoutWrapped) {
+    const _orig = window.logout;
+    window.logout = function() { _rtStop(); return _orig.apply(this, arguments); };
+    window._logoutWrapped = true;
+  }
+}, 500);
 async function enterApp() {
   document.querySelectorAll('.tab-content').forEach(s => s.classList.remove('active'));
   document.getElementById('tab-login').classList.remove('active');
@@ -3889,10 +3947,12 @@ async function enterApp() {
 
   try {
     await loadAll();
-    
   } catch (e) {
     toast('Ошибка загрузки: ' + e.message, 5000);
   }
+
+  // 17B-REALTIME-POLL: старт polling
+  _rtStart();
 
   const first = S.role === 'buyer' ? 'fact' : 'catalog';
   switchTab(first);
